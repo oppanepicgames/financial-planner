@@ -11,6 +11,7 @@ create table if not exists public.categories (
   name text not null,
   icon text not null,
   color text not null,
+  type text not null default 'expense' check (type in ('income', 'expense', 'both')),
   created_at timestamptz not null default now()
 );
 

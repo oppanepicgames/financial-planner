@@ -48,7 +48,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
-import type { Category, Transaction, TransactionType } from "@/lib/finance-store";
+import type { Category, Transaction, TransactionType, FinancialGoal } from "@/lib/finance-store";
 import { useFinanceStore } from "@/lib/finance-store";
 import { cn, formatInputCurrency, formatRupiah, formatShortRupiah, toCurrencyNumber } from "@/lib/utils";
 
@@ -276,13 +276,23 @@ export function FinanceApp() {
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<"all" | TransactionType>("all");
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+  const [isGoalsModalOpen, setIsGoalsModalOpen] = useState(false);
   const [chartsReady, setChartsReady] = useState(false);
+  const [user, setUser] = useState<any>(null);
 
   const transactions = useFinanceStore((state) => state.transactions);
   const categories = useFinanceStore((state) => state.categories);
   const goals = useFinanceStore((state) => state.goals);
+  const loading = useFinanceStore((state) => state.loading);
+  const initializeUser = useFinanceStore((state) => state.initializeUser);
   const addTransaction = useFinanceStore((state) => state.addTransaction);
+  const updateTransaction = useFinanceStore((state) => state.updateTransaction);
   const deleteTransaction = useFinanceStore((state) => state.deleteTransaction);
+  const addGoal = useFinanceStore((state) => state.addGoal);
+  const updateGoalDetail = useFinanceStore((state) => state.updateGoalDetail);
+  const deleteGoal = useFinanceStore((state) => state.deleteGoal);
+  const updateGoalProgress = useFinanceStore((state) => state.updateGoal);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => setChartsReady(true));
@@ -300,14 +310,16 @@ export function FinanceApp() {
       setIsLocalDemoAllowed(isLocalhost);
 
       if (!supabase) {
-        setIsAuthenticated(
-          isLocalhost && localStorage.getItem("finance-planner-demo-session") === "active",
-        );
+        const isAuthDemo = isLocalhost && localStorage.getItem("finance-planner-demo-session") === "active";
+        setIsAuthenticated(isAuthDemo);
+        initializeUser();
         return;
       }
 
       supabase.auth.getSession().then(({ data }) => {
         setIsAuthenticated(Boolean(data.session));
+        setUser(data.session?.user ?? null);
+        initializeUser();
       });
     });
 
@@ -315,13 +327,15 @@ export function FinanceApp() {
       data: { subscription },
     } = supabase?.auth.onAuthStateChange((_event, session) => {
       setIsAuthenticated(Boolean(session));
+      setUser(session?.user ?? null);
+      initializeUser();
     }) ?? { data: { subscription: null } };
 
     return () => {
       cancelAnimationFrame(frame);
       subscription?.unsubscribe();
     };
-  }, []);
+  }, [initializeUser]);
 
   const handleLogin = async () => {
     setAuthError("");
@@ -394,6 +408,17 @@ export function FinanceApp() {
     return <LoginScreen authError={authError} canUseDemo={isLocalDemoAllowed} onLogin={handleLogin} />;
   }
 
+  if (loading) {
+    return (
+      <main className="min-h-dvh bg-[#eef6ff] text-slate-950 flex items-center justify-center">
+        <div className="flex flex-col items-center gap-4">
+          <div className="h-10 w-10 animate-spin rounded-full border-4 border-blue-600 border-t-transparent"></div>
+          <p className="text-sm font-medium text-slate-500 animate-pulse">Memuat data keuangan...</p>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-dvh bg-[#eef6ff] text-slate-950">
       <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col bg-white shadow-[0_24px_80px_rgba(15,23,42,0.12)]">
@@ -407,9 +432,13 @@ export function FinanceApp() {
               <button className="grid h-10 w-10 place-items-center rounded-full bg-slate-50 text-slate-700" aria-label="Notifikasi">
                 <Bell size={19} />
               </button>
-              <div className="grid h-10 w-10 place-items-center rounded-full bg-blue-600 text-sm font-semibold text-white">
-                FP
-              </div>
+              {user?.user_metadata?.avatar_url ? (
+                <img src={user.user_metadata.avatar_url} alt="Avatar" className="h-10 w-10 rounded-full object-cover" />
+              ) : (
+                <div className="grid h-10 w-10 place-items-center rounded-full bg-blue-600 text-xs font-semibold text-white">
+                  {(user?.user_metadata?.full_name || user?.email || "FP").slice(0, 2).toUpperCase()}
+                </div>
+              )}
             </div>
           </div>
         </header>
@@ -426,6 +455,7 @@ export function FinanceApp() {
                 transactions={transactions}
                 trendData={trendData}
                 chartsReady={chartsReady}
+                onGoalsClick={() => setIsGoalsModalOpen(true)}
               />
             )}
             {activeTab === "stats" && (
@@ -450,9 +480,10 @@ export function FinanceApp() {
                 setTypeFilter={setTypeFilter}
                 typeFilter={typeFilter}
                 onDelete={deleteTransaction}
+                onEditClick={(transaction) => setEditingTransaction(transaction)}
               />
             )}
-            {activeTab === "profile" && <Profile onLogout={handleLogout} />}
+            {activeTab === "profile" && <Profile user={user} onLogout={handleLogout} />}
           </div>
         </section>
 
@@ -494,6 +525,27 @@ export function FinanceApp() {
             categories={categories}
             transaction={selectedTransaction}
             onClose={() => setSelectedTransaction(null)}
+            onEdit={(transaction) => setEditingTransaction(transaction)}
+          />
+        )}
+
+        {editingTransaction && (
+          <EditTransactionModal
+            categories={categories}
+            transaction={editingTransaction}
+            onClose={() => setEditingTransaction(null)}
+            onSubmit={updateTransaction}
+          />
+        )}
+
+        {isGoalsModalOpen && (
+          <GoalsModal
+            goals={goals}
+            onClose={() => setIsGoalsModalOpen(false)}
+            onAdd={addGoal}
+            onUpdate={updateGoalDetail}
+            onDelete={deleteGoal}
+            onAddProgress={updateGoalProgress}
           />
         )}
       </div>
@@ -563,10 +615,11 @@ function Dashboard({
   transactions,
   trendData,
   chartsReady,
+  onGoalsClick,
 }: {
   categories: Category[];
   expenseCategories: Array<{ name: string; value: number; color: string }>;
-  goals: Array<{ title: string; targetAmount: number; currentAmount: number; deadline: string }>;
+  goals: FinancialGoal[];
   setActiveTab: (tab: Tab) => void;
   totals: {
     income: number;
@@ -577,6 +630,7 @@ function Dashboard({
   transactions: Transaction[];
   trendData: Array<{ day: string; income: number; expense: number }>;
   chartsReady: boolean;
+  onGoalsClick: () => void;
 }) {
   return (
     <div className="space-y-5 animate-rise-in">
@@ -604,8 +658,12 @@ function Dashboard({
         <InsightTile
           icon={Target}
           label="Target aktif"
-          value={`${goals.length} goals`}
-          caption={`${Math.round((goals[0].currentAmount / goals[0].targetAmount) * 100)}% dana darurat`}
+          value={`${goals.length} target`}
+          caption={goals.length > 0
+            ? `${Math.round((goals[0].currentAmount / goals[0].targetAmount) * 100)}% ${goals[0].title}`
+            : "Belum ada target aktif"
+          }
+          onClick={onGoalsClick}
         />
       </section>
 
@@ -981,6 +1039,7 @@ function History({
   setTypeFilter,
   typeFilter,
   onDelete,
+  onEditClick,
 }: {
   categories: Category[];
   filteredTransactions: Transaction[];
@@ -990,6 +1049,7 @@ function History({
   setTypeFilter: (type: "all" | TransactionType) => void;
   typeFilter: "all" | TransactionType;
   onDelete: (id: string) => void;
+  onEditClick: (transaction: Transaction) => void;
 }) {
   return (
     <div className="space-y-5 animate-rise-in">
@@ -1022,7 +1082,7 @@ function History({
             <button className="min-w-0 text-left" onClick={() => setSelectedTransaction(transaction)}>
               <TransactionRow categories={categories} transaction={transaction} compact />
             </button>
-            <button className="grid h-10 w-10 place-items-center rounded-full bg-blue-50 text-blue-600" aria-label="Edit transaksi" onClick={() => setSelectedTransaction(transaction)}>
+            <button className="grid h-10 w-10 place-items-center rounded-full bg-blue-50 text-blue-600" aria-label="Edit transaksi" onClick={() => onEditClick(transaction)}>
               <Pencil size={17} />
             </button>
             <button className="grid h-10 w-10 place-items-center rounded-full bg-red-50 text-red-500" aria-label="Hapus transaksi" onClick={() => onDelete(transaction.id)}>
@@ -1130,16 +1190,26 @@ function Stats({
   );
 }
 
-function Profile({ onLogout }: { onLogout: () => void }) {
+function Profile({ user, onLogout }: { user: any; onLogout: () => void }) {
+  const isSupabase = isSupabaseConfigured;
+  const fullName = user?.user_metadata?.full_name || user?.email || "Finance Planner User";
+  const avatarUrl = user?.user_metadata?.avatar_url;
+
   return (
     <div className="space-y-5 animate-rise-in">
       <section className="rounded-3xl bg-slate-950 p-5 text-white">
         <div className="flex items-center gap-4">
-          <div className="grid h-16 w-16 place-items-center rounded-full bg-blue-600 text-lg font-semibold">FP</div>
-          <div className="min-w-0">
-            <h2 className="truncate text-xl font-semibold">Finance Planner User</h2>
+          {avatarUrl ? (
+            <img src={avatarUrl} alt="Avatar" className="h-16 w-16 rounded-full object-cover" />
+          ) : (
+            <div className="grid h-16 w-16 place-items-center rounded-full bg-blue-600 text-lg font-semibold">
+              {fullName.slice(0, 2).toUpperCase()}
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-xl font-semibold">{fullName}</h2>
             <p className="mt-1 text-sm text-slate-300">
-              {isSupabaseConfigured ? "Google OAuth siap digunakan" : "Demo lokal, set Supabase env untuk sinkronisasi"}
+              {isSupabase && user ? "Terhubung dengan Google" : "Demo lokal, set Supabase env untuk sinkronisasi"}
             </p>
           </div>
         </div>
@@ -1159,16 +1229,18 @@ function TransactionDetail({
   categories,
   transaction,
   onClose,
+  onEdit,
 }: {
   categories: Category[];
   transaction: Transaction;
   onClose: () => void;
+  onEdit: (transaction: Transaction) => void;
 }) {
   const category = categories.find((item) => item.name === transaction.category);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/30 px-4 pb-4" onClick={onClose}>
-      <div className="w-full max-w-[398px] rounded-[2rem] bg-white p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+      <div className="w-full max-w-[398px] rounded-[2rem] bg-white p-5 shadow-2xl animate-rise-in" onClick={(event) => event.stopPropagation()}>
         <div className="mx-auto mb-4 h-1.5 w-12 rounded-full bg-slate-200" />
         <div className="flex items-center gap-3">
           <span className="grid h-12 w-12 place-items-center rounded-2xl" style={{ backgroundColor: `${category?.color ?? "#3b82f6"}18`, color: category?.color ?? "#3b82f6" }}>
@@ -1188,6 +1260,15 @@ function TransactionDetail({
           <DetailLine label="Metode" value={transaction.paymentMethod} />
           <DetailLine label="Tanggal" value={new Date(transaction.transactionDate).toLocaleDateString("id-ID", { dateStyle: "long" })} />
         </dl>
+        <button 
+          className="mt-5 w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold transition active:scale-[0.98]"
+          onClick={() => {
+            onEdit(transaction);
+            onClose();
+          }}
+        >
+          Edit Transaksi
+        </button>
       </div>
     </div>
   );
@@ -1207,16 +1288,36 @@ function MetricPill({ label, value, tone }: { label: string; value: string; tone
   );
 }
 
-function InsightTile({ icon: Icon, label, value, caption }: { icon: LucideIcon; label: string; value: string; caption: string }) {
+function InsightTile({ 
+  icon: Icon, 
+  label, 
+  value, 
+  caption, 
+  onClick 
+}: { 
+  icon: LucideIcon; 
+  label: string; 
+  value: string; 
+  caption: string; 
+  onClick?: () => void; 
+}) {
+  const Component = onClick ? "button" : "div";
   return (
-    <div className="rounded-3xl border border-slate-100 bg-white p-4 shadow-sm">
+    <Component 
+      className={cn(
+        "rounded-3xl border border-slate-100 bg-white p-4 shadow-sm text-left w-full",
+        onClick && "transition active:scale-[0.98] hover:bg-slate-50 cursor-pointer"
+      )}
+      onClick={onClick}
+      type={onClick ? "button" : undefined}
+    >
       <div className="mb-4 grid h-10 w-10 place-items-center rounded-2xl bg-blue-50 text-blue-600">
         <Icon size={19} />
       </div>
       <p className="text-xs font-medium text-slate-500">{label}</p>
       <h3 className="mt-1 truncate text-lg font-semibold">{value}</h3>
       <p className="mt-1 truncate text-xs text-slate-400">{caption}</p>
-    </div>
+    </Component>
   );
 }
 
@@ -1274,6 +1375,503 @@ function DetailLine({ label, value }: { label: string; value: string }) {
     <div className="flex items-center justify-between gap-4">
       <dt className="text-slate-500">{label}</dt>
       <dd className="text-right font-semibold">{value}</dd>
+    </div>
+  );
+}
+
+// Appended Helper Components for New Features
+function EditTransactionModal({
+  categories,
+  transaction,
+  onClose,
+  onSubmit,
+}: {
+  categories: Category[];
+  transaction: Transaction;
+  onClose: () => void;
+  onSubmit: (id: string, updated: Omit<Transaction, "id">) => Promise<void>;
+}) {
+  const [type, setType] = useState<TransactionType>(transaction.type);
+  const [amountInput, setAmountInput] = useState(formatInputCurrency(String(transaction.amount)));
+  const [category, setCategory] = useState(transaction.category);
+  const [note, setNote] = useState(transaction.note);
+  const [paymentMethod, setPaymentMethod] = useState(transaction.paymentMethod);
+  const [date, setDate] = useState(transaction.transactionDate);
+  const [paymentSheetOpen, setPaymentSheetOpen] = useState(false);
+  const [dateSheetOpen, setDateSheetOpen] = useState(false);
+
+  const availableCategories = categories.filter((item) => item.type === type || item.type === "both");
+  const displayDate = new Date(`${date}T00:00:00`).toLocaleDateString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+
+  const submit = async () => {
+    const amount = toCurrencyNumber(amountInput);
+    if (!amount) return;
+
+    await onSubmit(transaction.id, {
+      type,
+      amount,
+      category,
+      note: note || (type === "income" ? "Pemasukan" : "Pengeluaran"),
+      paymentMethod,
+      transactionDate: date,
+    });
+
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/30 px-4 pb-4 backdrop-blur-[2px]" onClick={onClose}>
+      <div className="w-full max-w-[398px] rounded-[2rem] bg-white p-5 shadow-2xl animate-rise-in max-h-[90dvh] overflow-y-auto" onClick={(event) => event.stopPropagation()}>
+        <div className="mx-auto mb-4 h-1.5 w-12 rounded-full bg-slate-200" />
+        
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="text-lg font-semibold tracking-tight text-slate-900 font-sans">Edit Transaksi</h3>
+          <button className="text-sm font-semibold text-slate-400 hover:text-slate-600" onClick={onClose}>
+            Batal
+          </button>
+        </div>
+
+        <div className="rounded-3xl border border-slate-100 bg-white p-2 shadow-sm space-y-4">
+          <div className="grid grid-cols-2 rounded-2xl bg-slate-100 p-1">
+            {(["expense", "income"] as TransactionType[]).map((item) => (
+              <button
+                key={item}
+                className={cn(
+                  "h-11 rounded-[14px] text-sm font-semibold transition",
+                  type === item ? "bg-white text-blue-600 shadow-sm" : "text-slate-500",
+                )}
+                onClick={() => {
+                  setType(item);
+                  setCategory(item === "expense" ? "Makanan" : "Gaji");
+                }}
+              >
+                {item === "expense" ? "Pengeluaran" : "Pemasukan"}
+              </button>
+            ))}
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-500 mb-1" htmlFor="edit-amount">Nominal</label>
+            <div className="flex items-center rounded-2xl border border-slate-200 bg-slate-50 px-4">
+              <span className="text-sm font-semibold text-slate-500">Rp</span>
+              <input
+                id="edit-amount"
+                className="h-14 min-w-0 flex-1 bg-transparent px-3 text-2xl font-semibold tracking-tight outline-none placeholder:text-slate-300"
+                inputMode="numeric"
+                placeholder="0"
+                value={amountInput}
+                onChange={(event) => setAmountInput(formatInputCurrency(event.target.value))}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-500 mb-1">Kategori</label>
+            <div className="grid grid-cols-4 gap-2">
+              {availableCategories.slice(0, 8).map((item) => (
+                <button
+                  key={item.id}
+                  className={cn(
+                    "flex h-[74px] flex-col items-center justify-center gap-1.5 rounded-2xl border text-[11px] font-medium transition",
+                    category === item.name ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-100 bg-white text-slate-600",
+                  )}
+                  onClick={() => setCategory(item.name)}
+                >
+                  <span className="grid h-7 w-7 place-items-center rounded-full" style={{ backgroundColor: `${item.color}18`, color: item.color }}>
+                    {categoryIcon(item, "h-3.5 w-3.5")}
+                  </span>
+                  <span className="max-w-full truncate px-1">{item.name}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 mb-1" htmlFor="edit-note">Catatan</label>
+              <input
+                id="edit-note"
+                className="h-12 w-full rounded-2xl border border-slate-200 bg-white px-4 text-sm outline-none focus:border-blue-300"
+                placeholder="Catatan transaksi"
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">Metode</label>
+                <button
+                  className="flex h-12 w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 text-left text-sm font-medium text-slate-700 outline-none transition active:scale-[0.99]"
+                  onClick={() => setPaymentSheetOpen(true)}
+                  type="button"
+                >
+                  <span className="truncate">{paymentMethod}</span>
+                  <ChevronRight className="shrink-0 rotate-90 text-slate-400" size={17} />
+                </button>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">Tanggal</label>
+                <button
+                  className="flex h-12 w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 text-left text-sm font-medium text-slate-700 outline-none transition active:scale-[0.99]"
+                  onClick={() => setDateSheetOpen(true)}
+                  type="button"
+                >
+                  <span className="truncate">{displayDate}</span>
+                  <CalendarDays className="shrink-0 text-slate-500" size={17} />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <button className="h-13 w-full rounded-2xl bg-blue-600 px-5 py-4 text-sm font-semibold text-white shadow-[0_14px_30px_rgba(37,99,235,0.22)] active:scale-[0.99] mt-4" onClick={submit}>
+            Simpan Perubahan
+          </button>
+        </div>
+
+        {paymentSheetOpen && (
+          <OptionSheet
+            title="Metode pembayaran"
+            options={paymentMethods}
+            selected={paymentMethod}
+            onClose={() => setPaymentSheetOpen(false)}
+            onSelect={(method) => {
+              setPaymentMethod(method);
+              setPaymentSheetOpen(false);
+            }}
+          />
+        )}
+
+        {dateSheetOpen && (
+          <DateSheet
+            selectedDate={date}
+            onClose={() => setDateSheetOpen(false)}
+            onSelect={(nextDate) => {
+              setDate(nextDate);
+              setDateSheetOpen(false);
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function GoalsModal({
+  goals,
+  onClose,
+  onAdd,
+  onUpdate,
+  onDelete,
+  onAddProgress,
+}: {
+  goals: FinancialGoal[];
+  onClose: () => void;
+  onAdd: (goal: Omit<FinancialGoal, "id">) => Promise<void>;
+  onUpdate: (id: string, goal: Partial<Omit<FinancialGoal, "id">>) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+  onAddProgress: (id: string, amount: number) => Promise<void>;
+}) {
+  const [formMode, setFormMode] = useState<"list" | "add" | "edit" | "deposit">("list");
+  const [selectedGoal, setSelectedGoal] = useState<FinancialGoal | null>(null);
+
+  // Form Fields
+  const [title, setTitle] = useState("");
+  const [targetAmount, setTargetAmount] = useState("");
+  const [currentAmount, setCurrentAmount] = useState("");
+  const [deadline, setDeadline] = useState("");
+  const [depositAmount, setDepositAmount] = useState("");
+
+  const resetForm = () => {
+    setTitle("");
+    setTargetAmount("");
+    setCurrentAmount("");
+    setDeadline("");
+    setDepositAmount("");
+    setSelectedGoal(null);
+  };
+
+  const handleOpenAdd = () => {
+    resetForm();
+    setFormMode("add");
+  };
+
+  const handleOpenEdit = (goal: FinancialGoal) => {
+    setSelectedGoal(goal);
+    setTitle(goal.title);
+    setTargetAmount(formatInputCurrency(String(goal.targetAmount)));
+    setCurrentAmount(formatInputCurrency(String(goal.currentAmount)));
+    setDeadline(goal.deadline);
+    setFormMode("edit");
+  };
+
+  const handleOpenDeposit = (goal: FinancialGoal) => {
+    setSelectedGoal(goal);
+    setDepositAmount("");
+    setFormMode("deposit");
+  };
+
+  const handleSubmitAdd = async () => {
+    const target = toCurrencyNumber(targetAmount);
+    const current = toCurrencyNumber(currentAmount);
+    if (!title || !target) return;
+
+    await onAdd({
+      title,
+      targetAmount: target,
+      currentAmount: current,
+      deadline,
+    });
+    setFormMode("list");
+    resetForm();
+  };
+
+  const handleSubmitEdit = async () => {
+    if (!selectedGoal) return;
+    const target = toCurrencyNumber(targetAmount);
+    const current = toCurrencyNumber(currentAmount);
+    if (!title || !target) return;
+
+    await onUpdate(selectedGoal.id, {
+      title,
+      targetAmount: target,
+      currentAmount: current,
+      deadline,
+    });
+    setFormMode("list");
+    resetForm();
+  };
+
+  const handleSubmitDeposit = async () => {
+    if (!selectedGoal) return;
+    const amount = toCurrencyNumber(depositAmount);
+    if (!amount) return;
+
+    const newAmount = selectedGoal.currentAmount + amount;
+    await onAddProgress(selectedGoal.id, newAmount);
+    setFormMode("list");
+    resetForm();
+  };
+
+  const handleDelete = async (id: string) => {
+    if (confirm("Apakah Anda yakin ingin menghapus target ini?")) {
+      await onDelete(id);
+      if (selectedGoal?.id === id) {
+        resetForm();
+        setFormMode("list");
+      }
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/30 px-4 pb-4 backdrop-blur-[2px]" onClick={onClose}>
+      <div className="w-full max-w-[398px] rounded-[2rem] bg-white p-5 shadow-2xl animate-rise-in max-h-[85dvh] flex flex-col" onClick={(event) => event.stopPropagation()}>
+        <div className="mx-auto mb-4 h-1.5 w-12 shrink-0 rounded-full bg-slate-200" />
+        
+        {formMode === "list" && (
+          <div className="flex flex-col flex-1 overflow-hidden">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-semibold tracking-tight text-slate-900">Target Tabungan (Goals)</h3>
+              <button 
+                className="flex h-8 items-center gap-1 rounded-full bg-blue-50 px-3 text-xs font-semibold text-blue-600"
+                onClick={handleOpenAdd}
+              >
+                <Plus size={14} />
+                Tambah
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+              {goals.length === 0 ? (
+                <div className="py-8 text-center text-slate-400">
+                  <Target className="mx-auto text-slate-300 mb-2" size={32} />
+                  <p className="text-sm">Belum ada target tabungan.</p>
+                  <p className="text-xs">Buat target pertama Anda untuk mulai menabung!</p>
+                </div>
+              ) : (
+                goals.map((goal) => {
+                  const percent = goal.targetAmount ? Math.min(100, Math.round((goal.currentAmount / goal.targetAmount) * 100)) : 0;
+                  return (
+                    <div key={goal.id} className="rounded-2xl border border-slate-100 bg-slate-50 p-4 space-y-3">
+                      <div className="flex items-start justify-between">
+                        <div>
+                          <h4 className="font-semibold text-sm text-slate-900">{goal.title}</h4>
+                          <p className="text-xs text-slate-500">
+                            Tenggat: {goal.deadline ? new Date(goal.deadline).toLocaleDateString("id-ID", { dateStyle: "medium" }) : "Tidak ada"}
+                          </p>
+                        </div>
+                        <div className="flex gap-1">
+                          <button 
+                            className="grid h-7 w-7 place-items-center rounded-full bg-white text-slate-500 shadow-sm transition hover:text-blue-600" 
+                            title="Edit"
+                            onClick={() => handleOpenEdit(goal)}
+                          >
+                            <Pencil size={12} />
+                          </button>
+                          <button 
+                            className="grid h-7 w-7 place-items-center rounded-full bg-white text-slate-500 shadow-sm transition hover:text-red-500" 
+                            title="Hapus"
+                            onClick={() => handleDelete(goal.id)}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-xs font-semibold">
+                          <span className="text-slate-600">{formatRupiah(goal.currentAmount)}</span>
+                          <span className="text-slate-400">dari {formatRupiah(goal.targetAmount)}</span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-slate-200">
+                          <div className="h-full rounded-full bg-blue-600 transition-all duration-300" style={{ width: `${percent}%` }} />
+                        </div>
+                        <div className="flex justify-between text-[10px] text-slate-400">
+                          <span>Progress</span>
+                          <span>{percent}%</span>
+                        </div>
+                      </div>
+
+                      <button 
+                        className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition active:scale-[0.98]"
+                        onClick={() => handleOpenDeposit(goal)}
+                      >
+                        + Tambah Tabungan
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <button 
+              className="mt-4 w-full py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl text-sm font-semibold transition"
+              onClick={onClose}
+            >
+              Tutup
+            </button>
+          </div>
+        )}
+
+        {(formMode === "add" || formMode === "edit") && (
+          <div className="flex flex-col">
+            <h3 className="text-lg font-semibold tracking-tight text-slate-900 mb-4">
+              {formMode === "add" ? "Tambah Target Baru" : "Edit Target Tabungan"}
+            </h3>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1" htmlFor="goal-title">Nama Target</label>
+                <input
+                  id="goal-title"
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-blue-300"
+                  placeholder="Contoh: Dana Darurat, Beli HP"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1" htmlFor="goal-target">Nominal Sasaran (Target)</label>
+                <div className="flex items-center rounded-xl border border-slate-200 bg-slate-50 px-3">
+                  <span className="text-xs font-semibold text-slate-400">Rp</span>
+                  <input
+                    id="goal-target"
+                    className="h-11 min-w-0 flex-1 bg-transparent px-2 text-sm font-semibold outline-none"
+                    inputMode="numeric"
+                    placeholder="0"
+                    value={targetAmount}
+                    onChange={(e) => setTargetAmount(formatInputCurrency(e.target.value))}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1" htmlFor="goal-current">Tabungan Saat Ini (Saldo Awal)</label>
+                <div className="flex items-center rounded-xl border border-slate-200 bg-slate-50 px-3">
+                  <span className="text-xs font-semibold text-slate-400">Rp</span>
+                  <input
+                    id="goal-current"
+                    className="h-11 min-w-0 flex-1 bg-transparent px-2 text-sm font-semibold outline-none"
+                    inputMode="numeric"
+                    placeholder="0"
+                    value={currentAmount}
+                    onChange={(e) => setCurrentAmount(formatInputCurrency(e.target.value))}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1" htmlFor="goal-deadline">Tenggat Waktu</label>
+                <input
+                  id="goal-deadline"
+                  type="date"
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-blue-300"
+                  value={deadline}
+                  onChange={(e) => setDeadline(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="mt-6 grid grid-cols-2 gap-3">
+              <button 
+                className="py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-semibold transition"
+                onClick={() => setFormMode("list")}
+              >
+                Batal
+              </button>
+              <button 
+                className="py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold transition"
+                onClick={formMode === "add" ? handleSubmitAdd : handleSubmitEdit}
+              >
+                Simpan
+              </button>
+            </div>
+          </div>
+        )}
+
+        {formMode === "deposit" && selectedGoal && (
+          <div className="flex flex-col">
+            <h3 className="text-lg font-semibold tracking-tight text-slate-900 mb-2">Tambah Tabungan</h3>
+            <p className="text-xs text-slate-500 mb-4">Masukkan nominal uang yang ingin Anda tabung untuk target: <strong className="text-slate-700">{selectedGoal.title}</strong></p>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-500 mb-1" htmlFor="goal-deposit">Nominal Tabungan</label>
+              <div className="flex items-center rounded-xl border border-slate-200 bg-slate-50 px-3">
+                <span className="text-xs font-semibold text-slate-400">Rp</span>
+                <input
+                  id="goal-deposit"
+                  className="h-12 min-w-0 flex-1 bg-transparent px-2 text-base font-semibold outline-none"
+                  inputMode="numeric"
+                  placeholder="0"
+                  value={depositAmount}
+                  onChange={(e) => setDepositAmount(formatInputCurrency(e.target.value))}
+                  autoFocus
+                />
+              </div>
+            </div>
+
+            <div className="mt-6 grid grid-cols-2 gap-3">
+              <button 
+                className="py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-semibold transition"
+                onClick={() => setFormMode("list")}
+              >
+                Batal
+              </button>
+              <button 
+                className="py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold transition"
+                onClick={handleSubmitDeposit}
+              >
+                Simpan
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
