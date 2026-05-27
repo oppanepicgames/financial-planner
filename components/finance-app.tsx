@@ -271,6 +271,8 @@ function exportTransactionsToPdf(transactions: Transaction[], totals: { income: 
 export function FinanceApp() {
   const [activeTab, setActiveTab] = useState<Tab>("home");
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isLocalDemoAllowed, setIsLocalDemoAllowed] = useState(false);
+  const [authError, setAuthError] = useState("");
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<"all" | TransactionType>("all");
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
@@ -294,30 +296,64 @@ export function FinanceApp() {
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      setIsAuthenticated(localStorage.getItem("finance-planner-session") === "active");
+      const isLocalhost = window.location.hostname === "localhost";
+      setIsLocalDemoAllowed(isLocalhost);
+
+      if (!supabase) {
+        setIsAuthenticated(
+          isLocalhost && localStorage.getItem("finance-planner-demo-session") === "active",
+        );
+        return;
+      }
+
+      supabase.auth.getSession().then(({ data }) => {
+        setIsAuthenticated(Boolean(data.session));
+      });
     });
 
-    return () => cancelAnimationFrame(frame);
+    const {
+      data: { subscription },
+    } = supabase?.auth.onAuthStateChange((_event, session) => {
+      setIsAuthenticated(Boolean(session));
+    }) ?? { data: { subscription: null } };
+
+    return () => {
+      cancelAnimationFrame(frame);
+      subscription?.unsubscribe();
+    };
   }, []);
 
   const handleLogin = async () => {
+    setAuthError("");
+
     if (supabase) {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
           redirectTo: window.location.origin,
+          queryParams: {
+            prompt: "select_account",
+          },
         },
       });
 
       if (!error) return;
+
+      setAuthError(error.message);
+      return;
     }
 
-    localStorage.setItem("finance-planner-session", "active");
-    setIsAuthenticated(true);
+    if (window.location.hostname === "localhost") {
+      localStorage.setItem("finance-planner-demo-session", "active");
+      setIsAuthenticated(true);
+      return;
+    }
+
+    setAuthError("Konfigurasi Supabase belum terbaca. Isi environment variables di Vercel lalu redeploy.");
   };
 
   const handleLogout = () => {
-    localStorage.removeItem("finance-planner-session");
+    localStorage.removeItem("finance-planner-demo-session");
     supabase?.auth.signOut();
     setIsAuthenticated(false);
     setActiveTab("home");
@@ -355,7 +391,7 @@ export function FinanceApp() {
   };
 
   if (!isAuthenticated) {
-    return <LoginScreen onLogin={handleLogin} />;
+    return <LoginScreen authError={authError} canUseDemo={isLocalDemoAllowed} onLogin={handleLogin} />;
   }
 
   return (
@@ -465,7 +501,15 @@ export function FinanceApp() {
   );
 }
 
-function LoginScreen({ onLogin }: { onLogin: () => void }) {
+function LoginScreen({
+  authError,
+  canUseDemo,
+  onLogin,
+}: {
+  authError: string;
+  canUseDemo: boolean;
+  onLogin: () => void;
+}) {
   return (
     <main className="min-h-dvh bg-[#eef6ff] text-slate-950">
       <div className="mx-auto flex min-h-dvh w-full max-w-[430px] flex-col justify-between bg-white px-5 pb-[calc(env(safe-area-inset-bottom)+24px)] pt-[calc(env(safe-area-inset-top)+28px)] shadow-[0_24px_80px_rgba(15,23,42,0.12)]">
@@ -494,10 +538,15 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
           </div>
           <button className="flex h-13 w-full items-center justify-center gap-3 rounded-2xl bg-blue-600 px-5 py-4 text-sm font-semibold text-white shadow-[0_16px_34px_rgba(37,99,235,0.24)]" onClick={onLogin}>
             <span className="grid h-6 w-6 place-items-center rounded-full bg-white text-sm font-bold text-blue-600">G</span>
-            Masuk dengan Google
+            {isSupabaseConfigured ? "Masuk dengan Google" : canUseDemo ? "Buka demo lokal" : "Konfigurasi login diperlukan"}
           </button>
-          <p className="text-center text-xs leading-5 text-slate-400">
-            {isSupabaseConfigured ? "Data akan tersinkron dengan akun Google." : "Supabase belum dikonfigurasi, tombol masuk membuka mode demo."}
+          <p className={cn("text-center text-xs leading-5", authError ? "text-red-500" : "text-slate-400")}>
+            {authError ||
+              (isSupabaseConfigured
+                ? "Data akan tersinkron dengan akun Google."
+                : canUseDemo
+                  ? "Mode demo hanya aktif di localhost."
+                  : "Supabase belum terbaca. Isi env Vercel lalu redeploy.")}
           </p>
         </section>
       </div>
@@ -1090,7 +1139,7 @@ function Profile({ onLogout }: { onLogout: () => void }) {
           <div className="min-w-0">
             <h2 className="truncate text-xl font-semibold">Finance Planner User</h2>
             <p className="mt-1 text-sm text-slate-300">
-              {isSupabaseConfigured ? "Google OAuth siap digunakan" : "Demo mode, set Supabase env untuk sinkronisasi"}
+              {isSupabaseConfigured ? "Google OAuth siap digunakan" : "Demo lokal, set Supabase env untuk sinkronisasi"}
             </p>
           </div>
         </div>

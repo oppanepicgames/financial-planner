@@ -202,6 +202,56 @@ Cek ini satu per satu:
 
 ## 10. Kalau Ada Error Umum
 
+### Di halaman awal masih muncul "Supabase belum terbaca"
+
+Artinya environment variable di Vercel belum benar, belum masuk ke environment `Production`, atau project belum di-redeploy setelah env diisi.
+
+Di Vercel:
+
+1. Buka project `finance-planner`.
+2. Masuk `Settings`.
+3. Buka `Environment Variables`.
+4. Pastikan ada dua variabel ini persis:
+
+```text
+NEXT_PUBLIC_SUPABASE_URL
+NEXT_PUBLIC_SUPABASE_ANON_KEY
+```
+
+5. Pastikan value-nya diambil dari Supabase:
+   - `NEXT_PUBLIC_SUPABASE_URL` = `Project URL`
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY` = `anon public key`
+6. Pastikan environment mencakup `Production`.
+7. Buka tab `Deployments`.
+8. Klik titik tiga pada deployment terbaru.
+9. Pilih `Redeploy`.
+
+Setelah redeploy selesai, refresh URL Vercel.
+
+### Tombol Google langsung masuk dashboard tanpa pilih akun
+
+Versi terbaru aplikasi sudah memaksa Google menampilkan account chooser dengan parameter:
+
+```text
+prompt=select_account
+```
+
+Kalau sebelumnya kamu pernah masuk demo, bersihkan data browser:
+
+1. Buka aplikasi di Vercel.
+2. Tekan `F12`.
+3. Buka tab `Application`.
+4. Buka `Local Storage`.
+5. Pilih domain aplikasi kamu.
+6. Hapus item:
+
+```text
+finance-planner-demo-session
+finance-planner-session
+```
+
+7. Refresh halaman.
+
 ### Login Google error redirect mismatch
 
 Artinya URL redirect di Google atau Supabase belum sama.
